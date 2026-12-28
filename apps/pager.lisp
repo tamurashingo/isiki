@@ -164,32 +164,45 @@
 (defun pager-run (src in out)
   ;; 高さは**入口で 1 回だけ読む**。頁ごとに読む形にすると、1 回の表示の途中で
   ;; 値が変わりうることを認めてしまい、返す頁数の意味が定まらない
+  ;; **束縛を 4 + 1 の入れ子にしてある。1 つの `let` に 5 個置くと、この関数が
+  ;; 丸ごと逐次解釈へ落ちる**(`ZA_MAX_LOCALS_PER_LET = 4`。src/c/za.c:1098)。
+  ;; 落ちると 1 行あたりの確保が 1 桁変わる(docs/investigation/
+  ;; perf-jit-coverage.predictions.md で宣言してから測った)。
+  ;;
+  ;; **入れ子にして意味が変わらないことを確かめた。** `let` は並列束縛なので、
+  ;; 入れ子にすると後段の init が前段の新しい束縛を見てしまう。**どの init も
+  ;; 自分たちの束縛名を参照しないときに限って安全**である。ここでは init が
+  ;; `(dynamic *pager-page-lines*)` / `0` / `0` / `'pager-end` / `t` の 5 つで、
+  ;; **`n` / `pages` / `lines` / `reason` / `running` のどれも現れない。**
+  ;; よって並列に束縛しても入れ子に束縛しても同じである。
+  ;; 返り値の 3 つ組は test/lisp/app_jit_alloc.lisp が直す前後で固定している
   (let ((n (dynamic *pager-page-lines*))
-        (pages 0) (lines 0) (reason 'pager-end) (running t))
-    ;; **0 以下を 1 に丸める。** 丸めないと「1 行も出ないのに終端でもない」状態で
-    ;; 合図を待ち続ける(終わらないループになる)
-    (if (< n 1) (setq n 1) nil)
-    (while running
-      (progn
-        (let ((k (%pager-emit-page src out n)))
-          (progn
-            (if (> k 0) (setq pages (+ pages 1)) nil)
-            (setq lines (+ lines k))
-            (if (null (preview-char src nil nil))
-                ;; 最後まで出した。**合図を待たない**
-                (setq running nil)
-              (progn
-                ;; 続きがある印。**改行を自分で出さない。**
-                ;; 行送りを出すかどうかは %pager-wait-signal が
-                ;; 「読んだキーが改行かどうか」で決める(そこのコメント参照)。
-                ;; ここで無条件に ~% を足すと、行入力のときに空行が 1 行入る
-                (format out "--more-- (~D) " pages)
-                (if (eq (%pager-wait-signal in out) 'pager-quit)
-                    (progn
-                      (setq reason 'pager-quit)
-                      (setq running nil))
-                  nil)))))))
-    (list reason pages lines)))
+        (pages 0) (lines 0) (reason 'pager-end))
+    (let ((running t))
+      ;; **0 以下を 1 に丸める。** 丸めないと「1 行も出ないのに終端でもない」状態で
+      ;; 合図を待ち続ける(終わらないループになる)
+      (if (< n 1) (setq n 1) nil)
+      (while running
+        (progn
+          (let ((k (%pager-emit-page src out n)))
+            (progn
+              (if (> k 0) (setq pages (+ pages 1)) nil)
+              (setq lines (+ lines k))
+              (if (null (preview-char src nil nil))
+                  ;; 最後まで出した。**合図を待たない**
+                  (setq running nil)
+                (progn
+                  ;; 続きがある印。**改行を自分で出さない。**
+                  ;; 行送りを出すかどうかは %pager-wait-signal が
+                  ;; 「読んだキーが改行かどうか」で決める(そこのコメント参照)。
+                  ;; ここで無条件に ~% を足すと、行入力のときに空行が 1 行入る
+                  (format out "--more-- (~D) " pages)
+                  (if (eq (%pager-wait-signal in out) 'pager-quit)
+                      (progn
+                        (setq reason 'pager-quit)
+                        (setq running nil))
+                    nil)))))))
+      (list reason pages lines))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; 皮。**これだけが画面とキーボードを知っている**

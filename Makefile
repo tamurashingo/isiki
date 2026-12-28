@@ -686,6 +686,22 @@ test-qemu-alloc-breakdown:
 	$(MAKE) test-qemu-milestone EXTRA_CFLAGS=-DISIKIOS_ALLOC_AUDIT \
 	  MILESTONE=test/lisp/qemu_boot_alloc_breakdown.lisp
 
+# [計器] アプリの中核(pager-run / inspect-run)が JIT に乗っているかと、
+# 1 反復あたりの確保量(勾配法)。宣言は
+# docs/investigation/perf-jit-coverage.predictions.md(**測る前にコミットした**)。
+#
+# ここで見るのは 3 つ:
+#   1. %%za-compiled-p が T であること(= 逐次解釈へ落ちていない)
+#   2. 1 行 / 1 手あたりの確保量と対の個数(n と 2n の差を n で割る)
+#   3. 陽性対照(対 1000 個 = 16000 byte 前後)が出ること
+#
+# **test-qemu-all には入れない。** 閾値を置かない計測だからで、振る舞いのほうは
+# qemu_boot_app_pager.lisp / qemu_boot_app_inspect.lisp が常設で見ている
+.PHONY: test-qemu-app-jit-alloc
+test-qemu-app-jit-alloc:
+	$(MAKE) test-qemu-milestone EXTRA_CFLAGS=-DISIKIOS_ALLOC_AUDIT \
+	  MILESTONE=test/lisp/qemu_boot_app_jit_alloc.lisp
+
 # [案 d 第 3 段] フレーム内の番地参照が **3 入口だけ**を通っていることの検査。
 # 寸法は jit_emit_rsp_disp32 で数えた最高水位で決まるので、**3 入口を迂回されると
 # 水位に穴が開き、足りない寸法で確保して実行時に静かにスタックが壊れる**。
