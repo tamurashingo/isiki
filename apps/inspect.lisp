@@ -535,39 +535,52 @@
 ;;; 入れる段の深さに上限は置いていない —— 置かなくても、1 命令で 1 段しか
 ;;; 進まないので**入力が尽きれば必ず終わる**。
 (defun inspect-run (v in out)
-  (let ((cur v) (path nil) (moves 0) (depth 0)
-        (reason 'inspect-eof) (running t))
-    (while running
-      (inspect-show cur path out)
-      (format out "inspect> ")
-      (let ((line (read-line in nil nil)))
-        (cond
-          ;; 入力が尽きた。**合図を待ち続けない**
-          ((null line) (setq reason 'inspect-eof) (setq running nil))
-          ((or (string= line "q") (string= line "Q"))
-           (setq reason 'inspect-quit) (setq running nil))
-          ((or (string= line "u") (string= line "U"))
-           (if (null path)
-               (format out "(at the top)~%")
-             (progn (setq cur (car path))
-                    (setq path (cdr path))
-                    (setq depth (- depth 1))
-                    (setq moves (+ moves 1)))))
-          ;; 空行はもう一度出すだけ。**動いた回数には数えない**
-          ((string= line "") nil)
-          (t (let ((idx (%inspect-parse-index line)))
-               (if (null idx)
-                   (format out "(type a number, u, or q)~%")
-                 (let ((kid (%inspect-nth-child (%inspect-children cur) idx)))
-                   ;; 子は (名前 . 値) の cons なので、無いときだけ nil になる
-                   ;; (値が nil の子と混ざらない)
-                   (if (null kid)
-                       (format out "(no such part)~%")
-                     (progn (setq path (cons cur path))
-                            (setq cur (cdr kid))
-                            (setq depth (+ depth 1))
-                            (setq moves (+ moves 1)))))))))))
-    (list reason moves depth)))
+  ;; **束縛を 4 + 2 の入れ子にしてある。1 つの `let` に 6 個置くと、この関数が
+  ;; 丸ごと逐次解釈へ落ちる**(`ZA_MAX_LOCALS_PER_LET = 4`。src/c/za.c:1098)。
+  ;; 落ちると 1 手あたりの確保が目に見えて増える(docs/investigation/
+  ;; perf-jit-coverage.predictions.md で宣言してから測った)。
+  ;;
+  ;; **入れ子にして意味が変わらないことを確かめた。** `let` は並列束縛なので、
+  ;; 入れ子にすると後段の init が前段の新しい束縛を見てしまう。**どの init も
+  ;; 自分たちの束縛名を参照しないときに限って安全**である。ここでは init が
+  ;; `v` / `nil` / `0` / `0` / `'inspect-eof` / `t` の 6 つで、**`v` は仮引数**
+  ;; (`(defun inspect-run (v in out)`)であって束縛ではない。
+  ;; **`cur` / `path` / `moves` / `depth` / `reason` / `running` のどれも
+  ;; init に現れない。** よって並列でも入れ子でも同じである。
+  ;; 返り値の 3 つ組は test/lisp/app_jit_alloc.lisp が直す前後で固定している
+  (let ((cur v) (path nil) (moves 0) (depth 0))
+    (let ((reason 'inspect-eof) (running t))
+      (while running
+        (inspect-show cur path out)
+        (format out "inspect> ")
+        (let ((line (read-line in nil nil)))
+          (cond
+            ;; 入力が尽きた。**合図を待ち続けない**
+            ((null line) (setq reason 'inspect-eof) (setq running nil))
+            ((or (string= line "q") (string= line "Q"))
+             (setq reason 'inspect-quit) (setq running nil))
+            ((or (string= line "u") (string= line "U"))
+             (if (null path)
+                 (format out "(at the top)~%")
+               (progn (setq cur (car path))
+                      (setq path (cdr path))
+                      (setq depth (- depth 1))
+                      (setq moves (+ moves 1)))))
+            ;; 空行はもう一度出すだけ。**動いた回数には数えない**
+            ((string= line "") nil)
+            (t (let ((idx (%inspect-parse-index line)))
+                 (if (null idx)
+                     (format out "(type a number, u, or q)~%")
+                   (let ((kid (%inspect-nth-child (%inspect-children cur) idx)))
+                     ;; 子は (名前 . 値) の cons なので、無いときだけ nil になる
+                     ;; (値が nil の子と混ざらない)
+                     (if (null kid)
+                         (format out "(no such part)~%")
+                       (progn (setq path (cons cur path))
+                              (setq cur (cdr kid))
+                              (setq depth (+ depth 1))
+                              (setq moves (+ moves 1)))))))))))
+      (list reason moves depth))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; 皮。**これだけが画面とキーボードを知っている**
