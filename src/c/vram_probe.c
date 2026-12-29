@@ -3,6 +3,8 @@
 #include "interrupt.h"
 #include "lisp.h"
 
+#ifdef ISIKIOS_VRAM_PROBE
+
 /* [計測専用] 設計の理由は vram_probe.h と documents/vram-cost-probe.md に書いてある。
  *
  * ## この計器が守らなければならないこと
@@ -256,3 +258,36 @@ void os_register_vram_probe(void) {
     os_set_function(os_make_symbol("%%VRAM-PROBE-TSC-PER-TICK"),
                      os_make_native_function((lisp_addr_t)(void *)cc_vram_probe_tsc_per_tick), global_environment);
 }
+
+#else  /* ISIKIOS_VRAM_PROBE */
+
+/* [既定のビルド] **1 バイトも取らず、組み込み関数も 1 つも増やさない。**
+ *
+ * 影バッファは作らないと決めた(documents/vram-cost-probe.md の結論)ので、
+ * 計器が既定で boot allocator から 4,096,000 バイトを取り続ける理由が無い。
+ * **それでも消さずに残してあるのは 2 つの理由からである:**
+ *   1. **実機では測り直す必要が残っている。** TCG はゲストのキャッシュ属性
+ *      (UC / WC / WB)を模擬しないので、実機では答えが変わりうる。
+ *      そのとき計器が無いと作り直しになる
+ *   2. この測定は**設計の方向を 1 つ閉じた記録**として価値がある
+ *
+ * 切り替えは ISIKIOS_ALLOC_AUDIT と同じ作法(EXTRA_CFLAGS 経由):
+ *   make test-qemu-vram-cost-probe
+ *   make test-qemu-instcount-gate EXTRA_CFLAGS=-DISIKIOS_VRAM_PROBE \
+ *     MILESTONE=test/lisp/qemu_boot_vram_cost_probe.lisp
+ *
+ * EXTRA_CFLAGS は BUILD_FLAG_SIGNATURE に入っているので、**付け外ししたのに
+ * 古いバイナリを測る事故**が起きない(declare-audit / alloc-audit と同じ理由)。
+ *
+ * 既定で 1 バイトも取らないことは `test/lisp/qemu_boot_boot_alloc_used.lisp` が
+ * 見張っている(**上限を置いた検出器**なので、同じ族の確保が戻ってきたら落ちる)。
+ */
+
+void os_vram_probe_reserve(frame_buffer *fb) {
+    (void)fb;
+}
+
+void os_register_vram_probe(void) {
+}
+
+#endif  /* ISIKIOS_VRAM_PROBE */

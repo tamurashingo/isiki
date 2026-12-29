@@ -246,7 +246,7 @@ TEST_SRC_MOUNT = $(TEST_COMMON_SRC) $(SRCDIR)/process.c $(SRCDIR)/za.c $(SRCDIR)
 TEST_BIN_MOUNT = $(BUILD_TMPDIR)/mount_test
 
 
-.PHONY: all setup image transpile embed-lisp check-defdynamic-safe check-defdynamic-safe-self-test check-no-double-init-load check-no-double-init-load-self-test check-small-heap-knob test-qemu-no-9p test-qemu-no-9p-run test-qemu-no-embedded-init boot-cost test-qemu-m1-cost print-embed-lisp-src check-embedded-lisp-src check-embedded-lisp-src-self-test build compile run test test-qemu test-qemu-all clean check-eval-error-budget check-eval-error-budget-self-test check-test-count-ratchet-self-test check-test-count-witness check-test-file-wiring check-test-file-wiring-self-test print-test-file-wiring check-pass-line check-pass-line-self-test check-load-abort-line-self-test print-test-count-roster test-qemu-all-stages check-bench-jit-sync check-estimator check-jit-bail-lines check-pr-claims check-pr-claims-self-test check-macro-order-self-test test-qemu-bench-jit test-qemu-bench-interp test-qemu-jit-bench test-qemu-interp-bench test-qemu-macro-parity test-qemu-for-gc-stress test-qemu-stack-guard-gc test-qemu-load-gc-stress test-qemu-load-disk test-qemu-heap-exhaustion jit-frame-breakdown let-histogram print-build-flag-signature print-qemu-mem print-transpile-src aot-identity-save aot-identity-check aot-identity-positive-control aot-identity-self-test jit-identity-save jit-identity-check jit-identity-show jit-identity-self-test jit-reorder-check jit-reorder-self-test test-qemu-declare-audit test-qemu-alloc-audit test-qemu-alloc-breakdown test-qemu-fb-scroll-instcount test-qemu-vram-cost-probe test-qemu-compare-single test-qemu-compare-fixnum test-qemu-inline-muldiv test-qemu-safety3 check-qemu-retry-self-test check-frame-access-entries check-frame-access-entries-self-test
+.PHONY: all setup image transpile embed-lisp check-defdynamic-safe check-defdynamic-safe-self-test check-no-double-init-load check-no-double-init-load-self-test check-small-heap-knob test-qemu-no-9p test-qemu-no-9p-run test-qemu-no-embedded-init boot-cost test-qemu-m1-cost print-embed-lisp-src check-embedded-lisp-src check-embedded-lisp-src-self-test build compile run test test-qemu test-qemu-all clean check-eval-error-budget check-eval-error-budget-self-test check-test-count-ratchet-self-test check-test-count-witness check-test-file-wiring check-test-file-wiring-self-test print-test-file-wiring check-pass-line check-pass-line-self-test check-load-abort-line-self-test print-test-count-roster test-qemu-all-stages check-bench-jit-sync check-estimator check-jit-bail-lines check-pr-claims check-pr-claims-self-test check-macro-order-self-test test-qemu-bench-jit test-qemu-bench-interp test-qemu-jit-bench test-qemu-interp-bench test-qemu-macro-parity test-qemu-for-gc-stress test-qemu-stack-guard-gc test-qemu-load-gc-stress test-qemu-load-disk test-qemu-heap-exhaustion jit-frame-breakdown let-histogram print-build-flag-signature print-qemu-mem print-transpile-src aot-identity-save aot-identity-check aot-identity-positive-control aot-identity-self-test jit-identity-save jit-identity-check jit-identity-show jit-identity-self-test jit-reorder-check jit-reorder-self-test test-qemu-declare-audit test-qemu-alloc-audit test-qemu-alloc-breakdown test-qemu-fb-scroll-instcount test-qemu-vram-cost-probe test-qemu-boot-alloc-used test-qemu-compare-single test-qemu-compare-fixnum test-qemu-inline-muldiv test-qemu-safety3 check-qemu-retry-self-test check-frame-access-entries check-frame-access-entries-self-test
 
 all: build
 
@@ -2056,7 +2056,16 @@ test-qemu-fb-scroll-instcount:
 # 命令数が要るときは test-qemu-instcount-gate に MILESTONE として渡すこと:
 #   make test-qemu-instcount-gate MILESTONE=test/lisp/qemu_boot_vram_cost_probe.lisp
 test-qemu-vram-cost-probe:
-	$(MAKE) test-qemu-milestone MILESTONE=test/lisp/qemu_boot_vram_cost_probe.lisp
+	$(MAKE) test-qemu-milestone EXTRA_CFLAGS=-DISIKIOS_VRAM_PROBE \
+	  MILESTONE=test/lisp/qemu_boot_vram_cost_probe.lisp
+
+# [検出器] **boot allocator が起動時に取った延べバイト数**に上限を置く。
+# VRAM の計器(上)は画面 1 面ぶん 4,096,000 バイトを取るので、
+# **既定ビルドでそれが戻ってきていないこと**をここが見張る
+# (台本の冒頭に経緯がある)。既定ビルドで走らせること —— つまり
+# EXTRA_CFLAGS を渡さない。**数字そのものも #boot-alloc の行に出る**
+test-qemu-boot-alloc-used:
+	$(MAKE) test-qemu-milestone MILESTONE=test/lisp/qemu_boot_boot_alloc_used.lisp
 
 # 決定論的実行モード(-icount)での計測(documents/performance-measurement.md
 # 参照)。1命令ごとに仮想時間を進めるため、ホストの実行速度と無関係に常に

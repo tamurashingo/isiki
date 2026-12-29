@@ -13,7 +13,13 @@
 ;;     ならなければ計器が仕事量を見ていない)
 ;;   - **陰性対照 = 同一ブート内の再測**(くり返しのばらつきがそれにあたる)
 ;;   - 命令数もあわせて出す:
-;;     make test-qemu-instcount-gate MILESTONE=test/lisp/qemu_boot_vram_cost_probe.lisp
+;;     make test-qemu-instcount-gate EXTRA_CFLAGS=-DISIKIOS_VRAM_PROBE \
+;;       MILESTONE=test/lisp/qemu_boot_vram_cost_probe.lisp
+;;
+;; **この台本は ISIKIOS_VRAM_PROBE を立てたビルドでしか走らない。**
+;; 既定ビルドでは計器ごと消えていて %%VRAM-PROBE が無いからである
+;; (vram_probe.h の注記。影を作らないと決めたので既定では 1 バイトも取らない)。
+;; `make test-qemu-vram-cost-probe` がフラグ込みで呼ぶので、手で付けなくてよい。
 ;;
 ;; 時計は TSC(%%VRAM-PROBE が返すのは TSC の差)。PIT の tick は 100Hz =
 ;; 10ms 刻みしかないので足りない。ms への換算は %%VRAM-PROBE-TSC-PER-TICK の
@@ -49,6 +55,11 @@
 
 ;; TSC と実時間の橋。20 tick(0.2 秒)ぶん数える
 (defglobal *vp-tsc-per-tick* (%%vram-probe-tsc-per-tick 20))
+
+;; **計器を入れたビルドの boot allocator 消費。** 既定ビルドの値
+;; (test/lisp/qemu_boot_boot_alloc_used.lisp の #boot-alloc)と引き算すると、
+;; この計器が取っている 1 面ぶんがそのまま出る
+(format *isiki-test-stream* "#boot-alloc used=~D~%" (%%boot-alloc-used-bytes))
 
 (format *isiki-test-stream*
         "#info words=~D stride=~D cols=~D rows=~D n1=~D n2=~D reps=~D tsc_per_tick=~D~%"
