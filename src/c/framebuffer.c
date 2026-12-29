@@ -150,24 +150,24 @@ static void erase_cursor(frame_buffer *self) {
     }
 }
 
-/**
- * 物理画面を1行分上にスクロールする(アクティブなバッファのみ)
- * @param self frame buffer
+/* ============================== 巻き上げ ==============================
+ * **物理画面を 1 行ぶん上へずらす `scroll_up` は消した**(格子から描き直す
+ * `render_frame_buffer` に置き換えた。`newline` を見よ)。
+ *
+ * 消した理由: `buffer` は `volatile UINT32 *` で影バッファが無い
+ * (framebuffer.h:32)。つまり画素をずらすコピーは**そのまま VRAM の読み**である。
+ * 1280x800 で 1 回あたり 1,003,520 回読んでいた。
+ * **実機ではこれが体感できるほど高い** —— PR #236 でページャを巻き上げない
+ * 描き方にしたら速くなった、という利用者の観察がその証拠である。
+ *
+ * 置き換え後は VRAM の読みが **0 回**になる。格子(`content`、ただの RAM)は
+ * `content_scroll_up` で既にずらしてあるので、そこから描き直せば足りる。
+ *
+ * 費用と実測は documents/framebuffer-scroll-cost.md にある。要点だけ書くと、
+ * 書きの回数は `clear_screen` が `scroll_up` とちょうど同数(どちらも全画面
+ * 1 回ぶん)で、そこへ字形ぶんが上乗せになる。**だから画面が文字で
+ * 埋まっているほど不利**で、命令数で速いか遅いかは中身で向きが変わる。
  */
-static void scroll_up(frame_buffer *self) {
-    UINT32 y;
-    for (y = 0; y + VBUF_GLYPH_HEIGHT < self->height; y++) {
-        for (UINT32 x = 0; x < self->width; x++) {
-            self->buffer[y * self->pixels_per_scanline + x] =
-                self->buffer[(y + VBUF_GLYPH_HEIGHT) * self->pixels_per_scanline + x];
-        }
-    }
-    for (; y < self->height; y++) {
-        for (UINT32 x = 0; x < self->width; x++) {
-            self->buffer[y * self->pixels_per_scanline + x] = VBUF_COLOR_BG;
-        }
-    }
-}
 
 /* ============================== 履歴リング ==============================
  * 論理行 i (0 <= i < count) の実体は content[((base + i) % hist_rows) * cols] にある。
@@ -345,10 +345,20 @@ static void newline(frame_buffer *self) {
     self->cursor_position.y += 1;
     if (self->cursor_position.y >= self->rows) {
         content_scroll_up(self);
-        if (is_active(self)) {
-            scroll_up(self);
-        }
+        /* **カーソルを窓の中へ戻すのは描き直しより前**でなければならない。
+           ここへ来た時点で cursor_position.y は rows(窓の外)であり、
+           render_frame_buffer は最後に draw_cursor を呼ぶ。
+           順番が逆だと fill_cell が y = rows * 16 から 16 行ぶん塗り、
+           **画面の外**(= framebuffer の末尾の向こう)へ 128 画素書く。
+           fill_cell には範囲検査が無いので黙って通る。
+           scroll_up のときは画素をずらすだけでカーソルを触らなかったので、
+           この順番の制約は無かった */
         self->cursor_position.y -= 1;
+        if (is_active(self)) {
+            /* **VRAM を読まない。** 格子は content_scroll_up でずらし済みなので、
+               そこから描き直せば画素の読みは 1 回も要らない(上の「巻き上げ」の節) */
+            render_frame_buffer(self);
+        }
     }
 }
 
