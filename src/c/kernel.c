@@ -8,6 +8,7 @@
 #include "repl.h"
 #include "subprimitive.h"
 #include "terminal.h"
+#include "vram_probe.h"
 #include "ide_subprimitive.h"
 #include "bench_subprimitive.h"
 #include "virtio9p.h"
@@ -406,6 +407,11 @@ void kernel_main(UINT64 fb_base, UINT32 fb_width, UINT32 fb_height, UINT32 fb_pi
     fb->draw_cursor(fb);
 
     os_block_device_probe_all();
+    /* [計測専用] VRAM と比べるための RAM 領域(VRAM と同じ大きさ)を取る。
+       **os_boot_alloc_finalize より前でなければ取れない**(以後は残りが
+       Lisp の GC ヒープになる)。影バッファの前提を測るためのもので、
+       測り終えたら要否を決める —— documents/vram-cost-probe.md */
+    os_vram_probe_reserve(fb);
     UINT64 lisp_heap_base, lisp_heap_size;
     os_boot_alloc_finalize(&lisp_heap_base, &lisp_heap_size);
 
@@ -421,6 +427,10 @@ void kernel_main(UINT64 fb_base, UINT32 fb_width, UINT32 fb_height, UINT32 fb_pi
        (小さいヒープの試験は os_bootstrap しか呼ばないので、
        SMALL_HEAP_SIZE の掃引し直しが要らない。terminal.h の注記) */
     os_register_terminal_primitives();
+    /* [計測専用] VRAM の実時間の計器。端末の口と同じく **os_bootstrap の外**に
+       置く(小さいヒープの試験は os_bootstrap しか呼ばないので、
+       SMALL_HEAP_SIZE の掃引し直しが要らない。vram_probe.h の注記) */
+    os_register_vram_probe();
     os_register_ide_subprimitives();
     os_register_mount_native_subprimitives();
     os_register_bench_subprimitives();
