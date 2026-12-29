@@ -1500,6 +1500,7 @@ WIRING = (
     ("test/lisp/qemu_boot_fat32_primary_boot.lisp", ("all", "ci",)),
     ("test/lisp/qemu_boot_fat_callback_transfer.lisp", ("all", "ci",)),
     ("test/lisp/qemu_boot_float_contagion_bench.lisp", ("manual:test-qemu-float-contagion-bench",)),
+    ("test/lisp/qemu_boot_fb_scroll_instcount.lisp", ("manual:test-qemu-fb-scroll-instcount",)),
     ("test/lisp/qemu_boot_for_expansion.lisp", ("manual:test-qemu-for-expansion",)),
     ("test/lisp/qemu_boot_for_gc_stress.lisp", ("manual:test-qemu-for-gc-stress",)),
     ("test/lisp/qemu_boot_for_semantics.lisp", ("all",)),

@@ -246,7 +246,7 @@ TEST_SRC_MOUNT = $(TEST_COMMON_SRC) $(SRCDIR)/process.c $(SRCDIR)/za.c $(SRCDIR)
 TEST_BIN_MOUNT = $(BUILD_TMPDIR)/mount_test
 
 
-.PHONY: all setup image transpile embed-lisp check-defdynamic-safe check-defdynamic-safe-self-test check-no-double-init-load check-no-double-init-load-self-test check-small-heap-knob test-qemu-no-9p test-qemu-no-9p-run test-qemu-no-embedded-init boot-cost test-qemu-m1-cost print-embed-lisp-src check-embedded-lisp-src check-embedded-lisp-src-self-test build compile run test test-qemu test-qemu-all clean check-eval-error-budget check-eval-error-budget-self-test check-test-count-ratchet-self-test check-test-count-witness check-test-file-wiring check-test-file-wiring-self-test print-test-file-wiring check-pass-line check-pass-line-self-test check-load-abort-line-self-test print-test-count-roster test-qemu-all-stages check-bench-jit-sync check-estimator check-jit-bail-lines check-pr-claims check-pr-claims-self-test check-macro-order-self-test test-qemu-bench-jit test-qemu-bench-interp test-qemu-jit-bench test-qemu-interp-bench test-qemu-macro-parity test-qemu-for-gc-stress test-qemu-stack-guard-gc test-qemu-load-gc-stress test-qemu-load-disk test-qemu-heap-exhaustion jit-frame-breakdown let-histogram print-build-flag-signature print-qemu-mem print-transpile-src aot-identity-save aot-identity-check aot-identity-positive-control aot-identity-self-test jit-identity-save jit-identity-check jit-identity-show jit-identity-self-test jit-reorder-check jit-reorder-self-test test-qemu-declare-audit test-qemu-alloc-audit test-qemu-alloc-breakdown test-qemu-compare-single test-qemu-compare-fixnum test-qemu-inline-muldiv test-qemu-safety3 check-qemu-retry-self-test check-frame-access-entries check-frame-access-entries-self-test
+.PHONY: all setup image transpile embed-lisp check-defdynamic-safe check-defdynamic-safe-self-test check-no-double-init-load check-no-double-init-load-self-test check-small-heap-knob test-qemu-no-9p test-qemu-no-9p-run test-qemu-no-embedded-init boot-cost test-qemu-m1-cost print-embed-lisp-src check-embedded-lisp-src check-embedded-lisp-src-self-test build compile run test test-qemu test-qemu-all clean check-eval-error-budget check-eval-error-budget-self-test check-test-count-ratchet-self-test check-test-count-witness check-test-file-wiring check-test-file-wiring-self-test print-test-file-wiring check-pass-line check-pass-line-self-test check-load-abort-line-self-test print-test-count-roster test-qemu-all-stages check-bench-jit-sync check-estimator check-jit-bail-lines check-pr-claims check-pr-claims-self-test check-macro-order-self-test test-qemu-bench-jit test-qemu-bench-interp test-qemu-jit-bench test-qemu-interp-bench test-qemu-macro-parity test-qemu-for-gc-stress test-qemu-stack-guard-gc test-qemu-load-gc-stress test-qemu-load-disk test-qemu-heap-exhaustion jit-frame-breakdown let-histogram print-build-flag-signature print-qemu-mem print-transpile-src aot-identity-save aot-identity-check aot-identity-positive-control aot-identity-self-test jit-identity-save jit-identity-check jit-identity-show jit-identity-self-test jit-reorder-check jit-reorder-self-test test-qemu-declare-audit test-qemu-alloc-audit test-qemu-alloc-breakdown test-qemu-fb-scroll-instcount test-qemu-compare-single test-qemu-compare-fixnum test-qemu-inline-muldiv test-qemu-safety3 check-qemu-retry-self-test check-frame-access-entries check-frame-access-entries-self-test
 
 all: build
 
@@ -2036,6 +2036,17 @@ test-qemu-instcount-gate: $(INSTCOUNT_PLUGIN)
 	             if (hdr==0) { printf "%-18s %14s %6s %14s\n","label","insns","ticks","corrected"; hdr=1 } \
 	             printf "%-18s %14d %6d %14d\n", label, ins[j], ticks, ins[j]-isr*ticks; j++ }' \
 	  tmp/instcount-gate.out test-results.txt
+
+# [性能測定] 画面の巻き上げ 1 回あたりの命令数
+# (documents/framebuffer-scroll-cost.md)。**比較用の計測専用で、閾値は置かない
+# ので test-qemu-all には入れない。** 巻き上げを N 回起こす区間を、画面が
+# 「まっさら/半分/全桁」の 3 通りで測り、直す前と直した後を比べる。
+# 命令数が要るときは test-qemu-instcount-gate に MILESTONE として渡すこと:
+#   make test-qemu-instcount-gate MILESTONE=test/lisp/qemu_boot_fb_scroll_instcount.lisp
+# このターゲット単体はプラグイン無しで走り、**巻き上げの見た目が変わって
+# いないこと**(格子を term-read-cell で読み返す検査)だけを見る
+test-qemu-fb-scroll-instcount:
+	$(MAKE) test-qemu-milestone MILESTONE=test/lisp/qemu_boot_fb_scroll_instcount.lisp
 
 # 決定論的実行モード(-icount)での計測(documents/performance-measurement.md
 # 参照)。1命令ごとに仮想時間を進めるため、ホストの実行速度と無関係に常に
