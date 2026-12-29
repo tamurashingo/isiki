@@ -206,7 +206,12 @@ COUNTS = (
     # (pager_test.lisp に §10 を 6 件、pager_app_disk_test.lisp に §5/§6 を 4 件。
     # 内訳 18 + 34 = 52 に、ファイルの出口の検査 2 本 x 2 件 = 4 を足した 56)。
     # **既定値や既存の対照は 1 つも書き換えていない**(規則 16: 期待値を黙って上げない)
-    ("test/lisp/qemu_boot_app_pager.lisp", 56, "isiki", (ALL, CI)),
+    # [#235] 56 -> 67。**画面を巻き上げないことの陽性対照**が増えた
+    # (pager_app_disk_test.lisp に §7 を 7 件・§8 を 4 件。18 -> 29)。
+    # pager_test.lisp の 34 件は 1 つも動かしていない —— 画面へ触る 3 つ
+    # (term-clear / term-set-cursor / term-write-at)は**文字列出力ストリームに
+    # 何も足さない**ので、核の出力は 1 字も変わらない
+    ("test/lisp/qemu_boot_app_pager.lisp", 67, "isiki", (ALL, CI)),
     # [#214] 初期アプリ: inspect(値の構造の探索)。**新しく足した段**で、
     # 既存の段の件数は 1 つも動かしていない。内訳は下の FILES に 2 本ある
     ("test/lisp/qemu_boot_app_inspect.lisp", 123, "isiki", (ALL, CI)),
@@ -444,9 +449,9 @@ FILES = {
     "test/lisp/qemu_boot_load_disk.lisp": (0, (
         ("test/lisp/load_disk_test.lisp", 21),
     )),
-    # test/lisp/qemu_boot_app_pager.lisp … 読み方 isiki / 台本自身 0 件 / 証人 2 本 / 導出の合計 56 件
+    # test/lisp/qemu_boot_app_pager.lisp … 読み方 isiki / 台本自身 0 件 / 証人 2 本 / 導出の合計 67 件
     "test/lisp/qemu_boot_app_pager.lisp": (0, (
-        ("test/lisp/pager_app_disk_test.lisp", 18),
+        ("test/lisp/pager_app_disk_test.lisp", 29),
         ("test/lisp/pager_test.lisp", 34),
     )),
     # test/lisp/qemu_boot_app_inspect.lisp … 読み方 isiki / 台本自身 0 件 / 証人 2 本 / 導出の合計 123 件
