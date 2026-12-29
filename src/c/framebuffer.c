@@ -65,6 +65,73 @@ static void draw_char(volatile UINT32 *buffer, UINT32 pixels_per_scanline, UINT3
     }
 }
 
+/**
+ * 格子が空(0)のときに使う、**全ビットが寝ている字形**。
+ *
+ * font8x16[0x00] も実際は 16 バイトすべて 0 なのだが(cursor_cell_char の注記)、
+ * **それに頼らない。** 「格子の 0 は字形を引かない」は約束であって、
+ * フォント表の中身ではない。表が差し替わっても空きマスが空きのままであるように、
+ * 0 のときはこちらを引く。
+ */
+static const UINT8 vbuf_blank_glyph[VBUF_GLYPH_HEIGHT] = {0};
+
+/**
+ * 1マス(8x16)を**不透明に**描く。字形の立っているビットは文字色、
+ * 寝ているビットは背景色で、**1画素につきちょうど1回だけ書く。**
+ *
+ * **なぜ draw_char と別にあるのか。**
+ * draw_char は「立っているビットだけを塗り、背景には触らない」(:52-66)。
+ * だから画面を描き直すには clear_screen で全面を背景色に塗ってから重ねる
+ * 必要があり、**字形の立ったビットは 2 回書かれる**。全画面を描き直す
+ * render_frame_buffer では、これが丸ごと無駄な書きになる
+ * (documents/framebuffer-scroll-cost.md。全桁埋まった画面で巻き上げが
+ * 直す前より 31% 遅くなった、PR #237 の第1版の原因がこれである)。
+ *
+ * 背景色も自分で書いてしまえば clear_screen が要らなくなり、
+ * **画素への書きは全画面ちょうど 1 回**になる。
+ * **画素の値は clear_screen + draw_char と 1 画素も違わない**ので、
+ * 見た目は変わらない(背景色に塗る画素の集合がまったく同じであるため)。
+ *
+ * draw_char のほうは**残してある**。1文字出力(write_char)やカーソルは
+ * 「下に描いてあるものに重ねる」のが仕事で、不透明に塗ってはいけない。
+ *
+ * **8桁を手で展開してある。** -O1 は内側のループを展開しないので、
+ * 1画素あたり 3 命令(増加・比較・分岐)の帳簿がそのまま残る。
+ * 展開すればビット検査・色の選択・書き込みだけになる。
+ * clear_screen の素の塗りが実測 9 命令/画素なのは、この帳簿と、
+ * volatile のせいで毎周やり直す番地計算のせいである
+ * (documents/framebuffer-scroll-cost.md「導出との突き合わせ」)。
+ *
+ * @param buffer 描画先のframe buffer本体
+ * @param pixels_per_scanline 1行のピクセル数
+ * @param x 描画先のX座標(pixel)
+ * @param y 描画先のY座標(pixel)
+ * @param code 描画する文字のコード(0なら空きマス = 全面が背景色)
+ * @param fg 文字色
+ * @param bg 背景色
+ */
+static void draw_cell_opaque(volatile UINT32 *buffer, UINT32 pixels_per_scanline,
+                             UINT32 x, UINT32 y, UINT8 code, UINT32 fg, UINT32 bg) {
+    if (code > 127) {
+        code = '?';  /* font8x16はASCIIの128文字ぶんしか持っていない。draw_charと同じ扱い */
+    }
+    const UINT8 *glyph = (code == 0) ? vbuf_blank_glyph : font8x16[code];
+    for (UINT32 row = 0; row < VBUF_GLYPH_HEIGHT; row++) {
+        UINT8 bits = glyph[row];
+        /* 行の先頭番地を内側の外へ出す。volatile なので、ここで持たないと
+           1画素ごとに乗算からやり直す(それが 14 命令/画素の正体だった) */
+        volatile UINT32 *dst = &buffer[(UINT64)(y + row) * pixels_per_scanline + x];
+        dst[0] = (bits & 0x80) ? fg : bg;
+        dst[1] = (bits & 0x40) ? fg : bg;
+        dst[2] = (bits & 0x20) ? fg : bg;
+        dst[3] = (bits & 0x10) ? fg : bg;
+        dst[4] = (bits & 0x08) ? fg : bg;
+        dst[5] = (bits & 0x04) ? fg : bg;
+        dst[6] = (bits & 0x02) ? fg : bg;
+        dst[7] = (bits & 0x01) ? fg : bg;
+    }
+}
+
 /* ============================== カーソル(#227) ==============================
  * **カーソルはセルの中身を壊してはならない。**
  *
@@ -150,24 +217,24 @@ static void erase_cursor(frame_buffer *self) {
     }
 }
 
-/**
- * 物理画面を1行分上にスクロールする(アクティブなバッファのみ)
- * @param self frame buffer
+/* ============================== 巻き上げ ==============================
+ * **物理画面を 1 行ぶん上へずらす `scroll_up` は消した**(格子から描き直す
+ * `render_frame_buffer` に置き換えた。`newline` を見よ)。
+ *
+ * 消した理由: `buffer` は `volatile UINT32 *` で影バッファが無い
+ * (framebuffer.h:32)。つまり画素をずらすコピーは**そのまま VRAM の読み**である。
+ * 1280x800 で 1 回あたり 1,003,520 回読んでいた。
+ * **実機ではこれが体感できるほど高い** —— PR #236 でページャを巻き上げない
+ * 描き方にしたら速くなった、という利用者の観察がその証拠である。
+ *
+ * 置き換え後は VRAM の読みが **0 回**になる。格子(`content`、ただの RAM)は
+ * `content_scroll_up` で既にずらしてあるので、そこから描き直せば足りる。
+ *
+ * 費用と実測は documents/framebuffer-scroll-cost.md にある。要点だけ書くと、
+ * 書きの回数は `clear_screen` が `scroll_up` とちょうど同数(どちらも全画面
+ * 1 回ぶん)で、そこへ字形ぶんが上乗せになる。**だから画面が文字で
+ * 埋まっているほど不利**で、命令数で速いか遅いかは中身で向きが変わる。
  */
-static void scroll_up(frame_buffer *self) {
-    UINT32 y;
-    for (y = 0; y + VBUF_GLYPH_HEIGHT < self->height; y++) {
-        for (UINT32 x = 0; x < self->width; x++) {
-            self->buffer[y * self->pixels_per_scanline + x] =
-                self->buffer[(y + VBUF_GLYPH_HEIGHT) * self->pixels_per_scanline + x];
-        }
-    }
-    for (; y < self->height; y++) {
-        for (UINT32 x = 0; x < self->width; x++) {
-            self->buffer[y * self->pixels_per_scanline + x] = VBUF_COLOR_BG;
-        }
-    }
-}
 
 /* ============================== 履歴リング ==============================
  * 論理行 i (0 <= i < count) の実体は content[((base + i) % hist_rows) * cols] にある。
@@ -345,10 +412,20 @@ static void newline(frame_buffer *self) {
     self->cursor_position.y += 1;
     if (self->cursor_position.y >= self->rows) {
         content_scroll_up(self);
-        if (is_active(self)) {
-            scroll_up(self);
-        }
+        /* **カーソルを窓の中へ戻すのは描き直しより前**でなければならない。
+           ここへ来た時点で cursor_position.y は rows(窓の外)であり、
+           render_frame_buffer は最後に draw_cursor を呼ぶ。
+           順番が逆だと fill_cell が y = rows * 16 から 16 行ぶん塗り、
+           **画面の外**(= framebuffer の末尾の向こう)へ 128 画素書く。
+           fill_cell には範囲検査が無いので黙って通る。
+           scroll_up のときは画素をずらすだけでカーソルを触らなかったので、
+           この順番の制約は無かった */
         self->cursor_position.y -= 1;
+        if (is_active(self)) {
+            /* **VRAM を読まない。** 格子は content_scroll_up でずらし済みなので、
+               そこから描き直せば画素の読みは 1 回も要らない(上の「巻き上げ」の節) */
+            render_frame_buffer(self);
+        }
     }
 }
 
@@ -420,26 +497,55 @@ static void clear_screen(frame_buffer *self) {
 }
 
 /**
+ * マス目に入らない**端数の画素**を背景色で塗る。
+ *
+ * 格子が覆うのは cols*8 x rows*16 の矩形だけで、解像度がグリフの大きさで
+ * 割り切れないと右と下に端数が出る(例: 高さ 1050 なら rows=65、
+ * 65*16 = 1040 で 10 行あまる)。以前は clear_screen が全面を塗っていたので
+ * 端数も背景色になっていた。**マスだけを描く形にすると、ここが塗り残しになる。**
+ * 1280x800 ではどちらのループも 0 周で終わる(割り切れるため)
+ * @param self frame buffer
+ */
+static void clear_screen_margin(frame_buffer *self) {
+    UINT32 cell_w = self->cols * VBUF_GLYPH_WIDTH;
+    UINT32 cell_h = self->rows * VBUF_GLYPH_HEIGHT;
+    for (UINT32 y = 0; y < cell_h; y++) {
+        for (UINT32 x = cell_w; x < self->width; x++) {
+            self->buffer[y * self->pixels_per_scanline + x] = VBUF_COLOR_BG;
+        }
+    }
+    for (UINT32 y = cell_h; y < self->height; y++) {
+        for (UINT32 x = 0; x < self->width; x++) {
+            self->buffer[y * self->pixels_per_scanline + x] = VBUF_COLOR_BG;
+        }
+    }
+}
+
+/**
  * self の content のうち、いま表示すべき窓(view_offsetを考慮した rows 行)を
  * 物理画面へ再描画する。バッファ切り替え時とスクロール時に呼ぶ。
+ *
+ * **clear_screen を呼ばない。** 空きマスも含めて全マスを不透明に描くので、
+ * 全面を背景色に塗る工程が要らない(draw_cell_opaque の注記)。
+ * 塗る画素の集合は clear_screen + draw_char とまったく同じなので、
+ * **見た目は 1 画素も変わらない** —— 違うのは
+ * 「字形の立ったビットを 2 回書かなくなった」ことだけである。
+ *
  * @param self frame buffer
  */
 static void render_frame_buffer(frame_buffer *self) {
-    clear_screen(self);
-
     for (UINT32 y = 0; y < self->rows; y++) {
         const UINT8 *row = os_vbuf_visible_row(self, y);
-        if (row == 0) {
-            continue;
-        }
         for (UINT32 x = 0; x < self->cols; x++) {
-            UINT8 c = row[x];
-            if (c != 0) {
-                draw_char(self->buffer, self->pixels_per_scanline,
-                          x * VBUF_GLYPH_WIDTH, y * VBUF_GLYPH_HEIGHT, (char)c, VBUF_COLOR_FG);
-            }
+            /* row == 0(窓の外)は空きマスとして扱う。以前は continue して
+               clear_screen が塗った背景色をそのまま残していたので、同じ結果になる */
+            UINT8 c = (row == 0) ? 0 : row[x];
+            draw_cell_opaque(self->buffer, self->pixels_per_scanline,
+                             x * VBUF_GLYPH_WIDTH, y * VBUF_GLYPH_HEIGHT,
+                             c, VBUF_COLOR_FG, VBUF_COLOR_BG);
         }
     }
+    clear_screen_margin(self);
 
     if (self->view_offset != 0) {
         draw_scroll_indicator(self);
